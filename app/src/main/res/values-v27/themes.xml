@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- API 27+ only: android:windowLightNavigationBar does not exist before then.
+     Must repeat every attribute because a qualified style replaces the base one. -->
+<resources>
+    <style name="Theme.Xfm" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/xfm_red_deep</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>

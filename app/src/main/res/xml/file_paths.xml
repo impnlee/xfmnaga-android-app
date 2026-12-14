@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The downloaded update APK lives in the app cache; only that file is exposed, via FileProvider. -->
+<paths>
+    <cache-path
+        name="updates"
+        path="." />
+</paths>

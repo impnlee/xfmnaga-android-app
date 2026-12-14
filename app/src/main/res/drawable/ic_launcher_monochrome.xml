@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed-icon layer for Android 13+: the brand disc with the X gap cut out,
+     traced from ic_launcher_foreground.png. The system supplies the tint, so the
+     fill colour only has to be opaque. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M88.75,53.88 A34.88,34.88 0 1,0 19,53.88 A34.88,34.88 0 1,0 88.75,53.88 Z M53.88,60.53 L26.38,88.03 L19.72,81.37 L47.22,53.88 L19.72,26.38 L26.38,19.72 L53.88,47.22 L81.37,19.72 L88.03,26.38 L60.53,53.88 L88.03,81.37 L81.37,88.03 Z" />
+</vector>
