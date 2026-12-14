@@ -7,9 +7,9 @@
 #   ./release.sh --no-bump       rebuild the current version as-is
 #
 # Writes XFM-Naga-<versionName>.apk (archive) and android-latest.apk (the
-# permanent download name the app checks) into the project root, attaches the APK
-# to a GitHub Release (needs gh, logged in), and uploads android-latest.apk to the
-# website when SITE_UPLOAD_CMD is set in .deploy.env (see the end of this file).
+# permanent download name the app checks) into the project root, and attaches the
+# APK to a GitHub Release v<versionName> (needs gh, logged in). Set
+# SKIP_GITHUB_RELEASE=1 to skip the GitHub step.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -190,32 +190,5 @@ else
       --title "XFM Naga $VERSION_NAME" \
       --notes "$RELEASE_NOTES" \
       --target "$(git rev-parse --abbrev-ref HEAD)"
-  fi
-fi
-
-# --- Website upload --------------------------------------------------------
-# The app checks https://xfmnaga.impnlee.com/android-latest.apk for updates.
-# Put the upload command in .deploy.env (git-ignored, local only), for example:
-#   SITE_UPLOAD_CMD='lftp -u "$SITE_USER","$SITE_PASS" ... -e "put $SITE_APK -o htdocs/android-latest.apk; bye" host'
-# The command runs with SITE_APK (absolute path to android-latest.apk) and
-# SITE_NAME (android-latest.apk) exported.
-DEPLOY_ENV=.deploy.env
-if [ -f "$DEPLOY_ENV" ]; then
-  # shellcheck disable=SC1090
-  . "./$DEPLOY_ENV"
-fi
-
-if [ -n "${SKIP_SITE_UPLOAD:-}" ]; then
-  echo "Site upload: skipped (SKIP_SITE_UPLOAD is set)"
-elif [ -z "${SITE_UPLOAD_CMD:-}" ]; then
-  echo "Site upload: skipped (no SITE_UPLOAD_CMD in .deploy.env)" >&2
-  echo "  Upload by hand: $LATEST -> https://xfmnaga.impnlee.com/$LATEST" >&2
-else
-  echo "Uploading $LATEST to the website…"
-  if SITE_APK="$PWD/$LATEST" SITE_NAME="$LATEST" bash -c "$SITE_UPLOAD_CMD"; then
-    echo "Site upload: done -> https://xfmnaga.impnlee.com/$LATEST"
-  else
-    echo "Site upload: FAILED. The APK is built; upload it by hand:" >&2
-    echo "  $LATEST -> https://xfmnaga.impnlee.com/$LATEST" >&2
   fi
 fi

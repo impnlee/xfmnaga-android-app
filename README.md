@@ -48,26 +48,21 @@ them `release.sh` stops. Losing them means existing installs will reject updates
 
 ## Publishing the update
 
-`release.sh` does three things after the build:
+`release.sh` writes `XFM-Naga-<versionName>.apk` and `android-latest.apk`, then
+attaches the APK to a GitHub Release tagged `v<versionName>`. The release page
+makes the build downloadable from the repo.
 
-1. Writes `XFM-Naga-<versionName>.apk` and `android-latest.apk`.
-2. Attaches the APK to a GitHub Release `v<versionName>` (needs `gh`, logged in).
-   If the tag exists, the file is replaced.
-3. Uploads `android-latest.apk` to the website, when an upload command is set.
+This step needs `gh` (GitHub CLI) and a login (`gh auth login`). If `gh` is
+missing or not logged in, the script warns and continues. If the tag already
+exists, the script replaces the APK in that release. Set `SKIP_GITHUB_RELEASE=1`
+to skip the step.
 
-Set `SKIP_GITHUB_RELEASE=1` or `SKIP_SITE_UPLOAD=1` to skip a step.
-
-### Website upload
-
-The app checks this URL for updates:
+The app still checks this URL for updates:
 
 ```
 https://xfmnaga.impnlee.com/android-latest.apk
 ```
 
-Put the upload command in `.deploy.env` in the project root. That file is
- git-ignored and stays local. It must set `SITE_UPLOAD_CMD`. The command runs with
-`SITE_APK` (full path of `android-latest.apk`) and `SITE_NAME` set.
-
-The app compares `versionCode` and only offers an update when the uploaded build
-has a higher `versionCode` than the installed one.
+Upload `android-latest.apk` there by hand. The app compares `versionCode` and
+only offers an update when the uploaded build has a higher `versionCode` than the
+installed one.
