@@ -7,7 +7,9 @@
 #   ./release.sh --no-bump       rebuild the current version as-is
 #
 # Writes XFM-Naga-<versionName>.apk (archive) and android-latest.apk (the
-# permanent download name the app checks) into the project root.
+# permanent download name the app checks) into the project root, attaches the APK
+# to a GitHub Release (needs gh, logged in), and uploads android-latest.apk to the
+# website when SITE_UPLOAD_CMD is set in .deploy.env (see the end of this file).
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -23,7 +25,7 @@ APK_BUILT=app/build/outputs/apk/release/app-release.apk
 PREFIX=XFM-Naga
 
 usage() {
-  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 # Releases bump the version by default: the app only installs a build whose versionCode is
@@ -127,6 +129,16 @@ if [ -n "${JAVA_HOME:-}" ]; then
   export PATH="$JAVA_HOME/bin:$PATH"
 fi
 
+# gh is often installed outside PATH on Windows; add the usual install folders.
+if ! command -v gh >/dev/null 2>&1; then
+  for gh_dir in "/c/Program Files/GitHub CLI" "${LOCALAPPDATA:-}/Programs/GitHub CLI"; do
+    if [ -d "$gh_dir" ]; then
+      PATH="$gh_dir:$PATH"
+      break
+    fi
+  done
+fi
+
 if [ -z "${JAVA_HOME:-}" ] && ! command -v java >/dev/null 2>&1; then
   echo "No JDK found. Export JAVA_HOME, or install one at ./.tools/jdk or ~/tools/jdk17." >&2
   exit 1
@@ -147,7 +159,63 @@ cp "$APK_BUILT" "$LATEST"
 
 SHA=$( (sha256sum "$OUT" 2>/dev/null || shasum -a 256 "$OUT") | cut -d' ' -f1)
 echo
-echo "Done: $OUT ($(du -h "$OUT" | cut -f1 | tr -d '[:space:]'))"
-echo "      $LATEST -> upload this to https://xfmnaga.impnlee.com/$LATEST"
+echo "Built: $OUT ($(du -h "$OUT" | cut -f1 | tr -d '[:space:]'))"
 echo "versionCode $VERSION_CODE, versionName $VERSION_NAME"
 echo "sha256: $SHA"
+
+# --- GitHub Release ---------------------------------------------------------
+# The APK is also attached to a GitHub Release so it can be downloaded from the
+# repo. This step is skipped (with a warning) when gh is missing or not logged in;
+# the signed APK is already on disk at that point either way.
+TAG="v$VERSION_NAME"
+GH_BIN=$(command -v gh || true)
+if [ -n "${SKIP_GITHUB_RELEASE:-}" ]; then
+  echo "GitHub Release: skipped (SKIP_GITHUB_RELEASE is set)"
+elif [ -z "$GH_BIN" ]; then
+  echo "GitHub Release: skipped (gh not found)" >&2
+elif ! "$GH_BIN" auth status >/dev/null 2>&1; then
+  echo "GitHub Release: skipped (gh is not logged in; run: gh auth login)" >&2
+elif ! git remote get-url origin >/dev/null 2>&1; then
+  echo "GitHub Release: skipped (no git remote named origin)" >&2
+else
+  echo "Creating GitHub Release $TAG…"
+  RELEASE_NOTES="XFM Naga $VERSION_NAME (versionCode $VERSION_CODE)"$'\n\n'"sha256: $SHA"
+  if "$GH_BIN" release view "$TAG" >/dev/null 2>&1; then
+    # Same version released before (e.g. --no-bump): replace the file.
+    "$GH_BIN" release upload "$TAG" "$OUT" --clobber
+    "$GH_BIN" release edit "$TAG" --title "XFM Naga $VERSION_NAME" --notes "$RELEASE_NOTES" >/dev/null
+    echo "GitHub Release: $TAG updated with $OUT"
+  else
+    "$GH_BIN" release create "$TAG" "$OUT" \
+      --title "XFM Naga $VERSION_NAME" \
+      --notes "$RELEASE_NOTES" \
+      --target "$(git rev-parse --abbrev-ref HEAD)"
+  fi
+fi
+
+# --- Website upload --------------------------------------------------------
+# The app checks https://xfmnaga.impnlee.com/android-latest.apk for updates.
+# Put the upload command in .deploy.env (git-ignored, local only), for example:
+#   SITE_UPLOAD_CMD='lftp -u "$SITE_USER","$SITE_PASS" ... -e "put $SITE_APK -o htdocs/android-latest.apk; bye" host'
+# The command runs with SITE_APK (absolute path to android-latest.apk) and
+# SITE_NAME (android-latest.apk) exported.
+DEPLOY_ENV=.deploy.env
+if [ -f "$DEPLOY_ENV" ]; then
+  # shellcheck disable=SC1090
+  . "./$DEPLOY_ENV"
+fi
+
+if [ -n "${SKIP_SITE_UPLOAD:-}" ]; then
+  echo "Site upload: skipped (SKIP_SITE_UPLOAD is set)"
+elif [ -z "${SITE_UPLOAD_CMD:-}" ]; then
+  echo "Site upload: skipped (no SITE_UPLOAD_CMD in .deploy.env)" >&2
+  echo "  Upload by hand: $LATEST -> https://xfmnaga.impnlee.com/$LATEST" >&2
+else
+  echo "Uploading $LATEST to the website…"
+  if SITE_APK="$PWD/$LATEST" SITE_NAME="$LATEST" bash -c "$SITE_UPLOAD_CMD"; then
+    echo "Site upload: done -> https://xfmnaga.impnlee.com/$LATEST"
+  else
+    echo "Site upload: FAILED. The APK is built; upload it by hand:" >&2
+    echo "  $LATEST -> https://xfmnaga.impnlee.com/$LATEST" >&2
+  fi
+fi

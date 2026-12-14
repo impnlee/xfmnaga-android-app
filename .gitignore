@@ -19,3 +19,4 @@ ios/*.xcodeproj/project.xcworkspace/xcuserdata/
 ios/DerivedData/
 .gradle-home/
 .kotlin/
+.deploy.env
