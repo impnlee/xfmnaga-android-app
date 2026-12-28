@@ -335,7 +335,7 @@ struct PlayerDetails: View {
                 .padding(.top, 8)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Text(radio.statusText)
+            Text(radio.isActive ? (radio.nowPlayingTitle ?? radio.statusText) : radio.statusText)
                 .font(.system(size: 13))
                 .foregroundColor(XFM.inkSoft)
                 .fixedSize(horizontal: false, vertical: true)

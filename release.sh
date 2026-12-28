@@ -6,10 +6,9 @@
 #   ./release.sh --bump=major    bump major, e.g. 1.1.0 -> 2.0.0
 #   ./release.sh --no-bump       rebuild the current version as-is
 #
-# Writes XFM-Naga-<versionName>.apk (archive) and android-latest.apk (the
-# permanent download name the app checks) into the project root, and attaches the
-# APK to a GitHub Release v<versionName> (needs gh, logged in). Set
-# SKIP_GITHUB_RELEASE=1 to skip the GitHub step.
+# Writes XFM-Naga-<versionName>.apk into the project root and attaches it to a
+# GitHub Release v<versionName> (needs gh, logged in). Set SKIP_GITHUB_RELEASE=1
+# to skip the GitHub step.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -25,7 +24,7 @@ APK_BUILT=app/build/outputs/apk/release/app-release.apk
 PREFIX=XFM-Naga
 
 usage() {
-  sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 # Releases bump the version by default: the app only installs a build whose versionCode is
@@ -152,10 +151,7 @@ echo "Building signed release $VERSION_NAME (versionCode $VERSION_CODE)…"
 "$GRADLE" --console=plain assembleRelease
 
 OUT="$PREFIX-$VERSION_NAME.apk"
-LATEST=android-latest.apk
 cp "$APK_BUILT" "$OUT"
-# Fixed name so the download link never changes between releases.
-cp "$APK_BUILT" "$LATEST"
 
 SHA=$( (sha256sum "$OUT" 2>/dev/null || shasum -a 256 "$OUT") | cut -d' ' -f1)
 echo
@@ -164,9 +160,10 @@ echo "versionCode $VERSION_CODE, versionName $VERSION_NAME"
 echo "sha256: $SHA"
 
 # --- GitHub Release ---------------------------------------------------------
-# The APK is also attached to a GitHub Release so it can be downloaded from the
-# repo. This step is skipped (with a warning) when gh is missing or not logged in;
-# the signed APK is already on disk at that point either way.
+# The APK is attached to a GitHub Release so it can be downloaded from the repo
+# and found by the in-app update check. This step is skipped (with a warning)
+# when gh is missing or not logged in; the signed APK is already on disk at that
+# point either way.
 TAG="v$VERSION_NAME"
 GH_BIN=$(command -v gh || true)
 if [ -n "${SKIP_GITHUB_RELEASE:-}" ]; then

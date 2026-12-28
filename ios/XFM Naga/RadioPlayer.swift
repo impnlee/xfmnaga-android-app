@@ -5,11 +5,14 @@ import UIKit
 
 /// Owns the live stream, the audio session, the lock-screen / Control Center controls
 /// and the elapsed-time clock. Mirrors Playback.kt on Android: every play opens a fresh
-/// connection to the Icecast live edge.
+/// HLS session at the live edge and falls back once to Icecast if HLS cannot connect.
 @MainActor
 final class RadioPlayer: ObservableObject {
 
-    static let streamURL = URL(string: "https://stream.impnlee.com/xfmnaga")!
+    static let streamURL = URL(string: "https://stream.impnlee.com/xfmnaga/index.m3u8")!
+    static let fallbackURL = URL(string: "https://stream.impnlee.com/xfmnaga")!
+    static let statusURL = URL(string: "https://stream.impnlee.com/status-json.xsl")!
+    private static let trackRefreshInterval: TimeInterval = 20
 
     enum Status: Equatable {
         case idle
@@ -24,13 +27,19 @@ final class RadioPlayer: ObservableObject {
     @Published private(set) var startedAt: Date?
     @Published private(set) var elapsedSeconds = 0
     @Published private(set) var isMuted = false
+    /// Artist and title as published by the station, or nil before the first successful fetch.
+    @Published private(set) var nowPlayingTitle: String?
 
     private let player = AVPlayer()
     private var itemStatusObservation: NSKeyValueObservation?
     private var timeControlObservation: NSKeyValueObservation?
     private var watchdog: DispatchWorkItem?
     private var ticker: Timer?
+    private var trackTimer: Timer?
     private var hasPlayed = false
+    private var usingFallback = false
+    /// True between starting the Icecast fallback and its first playback state update.
+    private var switchingToFallback = false
 
     var isActive: Bool {
         status == .connecting || status == .buffering || status == .playing
@@ -93,18 +102,27 @@ final class RadioPlayer: ObservableObject {
     }
 
     func play() {
+        usingFallback = false
+        switchingToFallback = false
+        start(url: Self.streamURL)
+    }
+
+    private func start(url: URL, keepElapsed: Bool = false) {
         activateSession()
 
-        let item = AVPlayerItem(url: Self.streamURL)
-        itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
-            guard item.status == .failed else { return }
-            Task { @MainActor in self?.fail() }
+        let item = AVPlayerItem(url: url)
+        itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
+            guard observed.status == .failed else { return }
+            Task { @MainActor in
+                guard let self, observed === self.player.currentItem else { return }
+                self.fail()
+            }
         }
 
         player.replaceCurrentItem(with: item)
         player.play()
         hasPlayed = true
-        startedAt = nil
+        if !keepElapsed { startedAt = nil }
         status = .connecting
         scheduleWatchdog()
         updateNowPlaying()
@@ -113,6 +131,8 @@ final class RadioPlayer: ObservableObject {
     func pause() {
         watchdog?.cancel()
         watchdog = nil
+        switchingToFallback = false
+        stopTrackUpdates()
         player.pause()
         player.replaceCurrentItem(with: nil)
         startedAt = nil
@@ -134,6 +154,8 @@ final class RadioPlayer: ObservableObject {
         case .playing:
             watchdog?.cancel()
             watchdog = nil
+            switchingToFallback = false
+            startTrackUpdates()
             if startedAt == nil {
                 startedAt = Date()
                 startTicker()
@@ -143,6 +165,7 @@ final class RadioPlayer: ObservableObject {
                 updateNowPlaying()
             }
         case .waitingToPlayAtSpecifiedRate:
+            switchingToFallback = false
             if startedAt == nil {
                 status = .connecting
             } else {
@@ -153,7 +176,9 @@ final class RadioPlayer: ObservableObject {
             if status == .connecting || status == .buffering || status == .playing {
                 if player.currentItem?.status == .failed {
                     fail()
-                } else {
+                } else if !switchingToFallback {
+                    // Ignore a paused callback left over from the HLS item the fallback replaced.
+                    stopTrackUpdates()
                     status = hasPlayed ? .paused : .idle
                     startedAt = nil
                     stopTicker()
@@ -166,8 +191,18 @@ final class RadioPlayer: ObservableObject {
     }
 
     private func fail() {
+        if !usingFallback {
+            usingFallback = true
+            switchingToFallback = true
+            watchdog?.cancel()
+            watchdog = nil
+            start(url: Self.fallbackURL, keepElapsed: true)
+            return
+        }
         watchdog?.cancel()
         watchdog = nil
+        switchingToFallback = false
+        stopTrackUpdates()
         player.pause()
         player.replaceCurrentItem(with: nil)
         startedAt = nil
@@ -203,6 +238,67 @@ final class RadioPlayer: ObservableObject {
     private func stopTicker() {
         ticker?.invalidate()
         ticker = nil
+    }
+
+    // MARK: - Now playing
+
+    /// Polls status-json.xsl only while audio plays, the same way the Android service does.
+    private func startTrackUpdates() {
+        guard trackTimer == nil else { return }
+        refreshTrack()
+        trackTimer = Timer.scheduledTimer(withTimeInterval: Self.trackRefreshInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshTrack() }
+        }
+    }
+
+    private func stopTrackUpdates() {
+        trackTimer?.invalidate()
+        trackTimer = nil
+    }
+
+    /// Re-reads the title. A failed or empty response leaves the previous value in place.
+    private func refreshTrack() {
+        var request = URLRequest(url: Self.statusURL)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = 8
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        URLSession.shared.dataTask(with: request) { data, response, _ in
+            guard
+                let data,
+                let http = response as? HTTPURLResponse,
+                http.statusCode == 200,
+                let title = Self.parseTitle(from: data)
+            else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.nowPlayingTitle != title else { return }
+                self.nowPlayingTitle = title
+                self.updateNowPlaying()
+            }
+        }.resume()
+    }
+
+    /// Reads `icestats.source[].title` for this station's mount (object or array form).
+    nonisolated private static func parseTitle(from data: Data) -> String? {
+        guard
+            let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let icestats = root["icestats"] as? [String: Any],
+            let source = icestats["source"]
+        else { return nil }
+
+        let mounts: [[String: Any]]
+        if let list = source as? [[String: Any]] {
+            mounts = list
+        } else if let single = source as? [String: Any] {
+            mounts = [single]
+        } else {
+            return nil
+        }
+
+        let wantedMount = "/xfmnaga"
+        let mount = mounts.first { ($0["mount"] as? String) == wantedMount } ?? mounts.first
+        guard let raw = mount?["title"] as? String else { return nil }
+        let title = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? nil : title
     }
 
     // MARK: - Audio session
@@ -280,9 +376,10 @@ final class RadioPlayer: ObservableObject {
     }
 
     private func updateNowPlaying() {
+        let track = isActive ? nowPlayingTitle : nil
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: "X FM Naga — Live",
-            MPMediaItemPropertyArtist: "Naga City's One and Only Hit Music Station",
+            MPMediaItemPropertyTitle: track ?? "X FM Naga — Live",
+            MPMediaItemPropertyArtist: track != nil ? "X FM Naga" : "Naga City's One and Only Hit Music Station",
             MPMediaItemPropertyAlbumTitle: "X FM Naga City, Philippines",
             MPNowPlayingInfoPropertyIsLiveStream: true,
             MPNowPlayingInfoPropertyPlaybackRate: isActive ? 1.0 : 0.0

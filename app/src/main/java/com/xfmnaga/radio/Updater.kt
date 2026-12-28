@@ -8,29 +8,27 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Self-update against the permanent download link.
+ * Self-update against the latest GitHub Release.
  *
- * There is no release API to query: the site always publishes the newest signed build as
- * android-latest.apk, so the app fetches that file, reads its versionCode out of the archive and
- * compares it with the installed one. The request is conditional (ETag / Last-Modified), so a check
- * where nothing changed costs one 304 instead of the whole APK.
+ * The latest release tag is read from the GitHub API. When it is newer than the installed
+ * versionName, the release's APK asset is downloaded and its versionCode is checked before the
+ * app offers the install.
  *
  * Android always shows its own installer confirmation for a self-update of a sideloaded app; the
  * prompt this class backs only decides when to hand the file over.
  */
 object Updater {
 
-    const val DOWNLOAD_URL = "https://xfmnaga.impnlee.com/android-latest.apk"
-
-    private const val PREFS = "updater"
-    private const val KEY_ETAG = "etag"
-    private const val KEY_LAST_MODIFIED = "last_modified"
+    private const val RELEASE_API =
+        "https://api.github.com/repos/impnlee/xfmnaga-android-app/releases/latest"
     private const val APK_NAME = "android-latest.apk"
+    private const val USER_AGENT = "XFM-Naga-Android"
 
     data class Update(
         val versionName: String,
@@ -38,45 +36,20 @@ object Updater {
         val apk: File,
     )
 
-    /** The published build when it is newer than the installed one, otherwise null. */
+    private data class Release(val version: String, val downloadUrl: String)
+
+    /** The latest published build when it is newer than the installed one, otherwise null. */
     suspend fun check(context: Context): Update? =
         withContext(Dispatchers.IO) { runCatching { fetchUpdate(context) }.getOrNull() }
 
     private fun fetchUpdate(context: Context): Update? {
+        val release = fetchRelease() ?: return null
+        if (compareVersions(release.version, installedVersionName(context)) <= 0) return null
+
         val apk = File(context.cacheDir, APK_NAME)
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val connection = (URL(DOWNLOAD_URL).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10_000
-            readTimeout = 30_000
-            instanceFollowRedirects = true
-            setRequestProperty("Cache-Control", "no-cache")
-            prefs.getString(KEY_ETAG, null)?.let { setRequestProperty("If-None-Match", it) }
-            prefs.getString(KEY_LAST_MODIFIED, null)?.let { setRequestProperty("If-Modified-Since", it) }
-        }
-
-        try {
-            when (connection.responseCode) {
-                HttpURLConnection.HTTP_NOT_MODIFIED -> {
-                    // Unchanged since the last check. The copy already on disk is still the newest
-                    // build, so keep offering it instead of going quiet after one dismissed prompt.
-                    if (!apk.isFile) return null
-                }
-
-                HttpURLConnection.HTTP_OK -> {
-                    download(connection, apk)
-                    connection.getHeaderField("ETag")?.let {
-                        prefs.edit().putString(KEY_ETAG, it).apply()
-                    }
-                    connection.getHeaderField("Last-Modified")?.let {
-                        prefs.edit().putString(KEY_LAST_MODIFIED, it).apply()
-                    }
-                }
-
-                // 404 until the first upload, or a transient server problem: nothing to offer.
-                else -> return null
-            }
-        } finally {
-            connection.disconnect()
+        val cached = cachedApk(context, apk)
+        if (cached?.versionName.orEmpty() != release.version) {
+            downloadAsset(release.downloadUrl, apk)
         }
 
         val archive = context.packageManager.getPackageArchiveInfo(apk.absolutePath, 0) ?: return null
@@ -92,18 +65,82 @@ object Updater {
         )
     }
 
-    /** Streams the body to a temp file first, so an interrupted download never replaces a good APK. */
-    private fun download(connection: HttpURLConnection, target: File) {
-        val temp = File(target.parentFile, "$APK_NAME.part")
-        connection.inputStream.use { input ->
-            temp.outputStream().use { output -> input.copyTo(output) }
+    /** Reads the latest release tag and the download link of its APK asset. */
+    private fun fetchRelease(): Release? {
+        val connection = (URL(RELEASE_API).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000
+            readTimeout = 10_000
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", USER_AGENT)
+            setRequestProperty("Cache-Control", "no-cache")
         }
-        if (target.exists() && !target.delete()) return
-        if (!temp.renameTo(target)) {
-            temp.copyTo(target, overwrite = true)
-            temp.delete()
+        try {
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) return null
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(body)
+            val version = json.optString("tag_name").trim().removePrefix("v").trim()
+            val assets = json.optJSONArray("assets") ?: return null
+            val asset = (0 until assets.length())
+                .mapNotNull { assets.optJSONObject(it) }
+                .firstOrNull { it.optString("name").endsWith(".apk", ignoreCase = true) }
+                ?: return null
+            val downloadUrl = asset.optString("browser_download_url").trim()
+            if (version.isEmpty() || downloadUrl.isEmpty()) return null
+            return Release(version, downloadUrl)
+        } finally {
+            connection.disconnect()
         }
     }
+
+    /** Streams the asset to a temp file first, so an interrupted download never replaces a good APK. */
+    private fun downloadAsset(url: String, target: File) {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 30_000
+            instanceFollowRedirects = true
+            setRequestProperty("Accept", "application/octet-stream")
+            setRequestProperty("User-Agent", USER_AGENT)
+        }
+        try {
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                error("APK download failed: HTTP ${connection.responseCode}")
+            }
+            val temp = File(target.parentFile, "$APK_NAME.part")
+            connection.inputStream.use { input ->
+                temp.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (target.exists() && !target.delete()) return
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+                temp.delete()
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** The cached APK when it belongs to this app, so a dismissed prompt keeps offering it. */
+    private fun cachedApk(context: Context, apk: File) =
+        if (apk.isFile) {
+            context.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)
+                ?.takeIf { it.packageName == context.packageName }
+        } else {
+            null
+        }
+
+    /** Compares dotted version strings numerically, so 1.2.0 is newer than 1.1.9. */
+    private fun compareVersions(a: String, b: String): Int {
+        val left = a.split('.', '-').map { it.toIntOrNull() ?: 0 }
+        val right = b.split('.', '-').map { it.toIntOrNull() ?: 0 }
+        for (i in 0 until maxOf(left.size, right.size)) {
+            val diff = left.getOrElse(i) { 0 }.compareTo(right.getOrElse(i) { 0 })
+            if (diff != 0) return diff
+        }
+        return 0
+    }
+
+    private fun installedVersionName(context: Context): String =
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
 
     private fun installedVersionCode(context: Context): Long =
         versionCodeOf(context.packageManager.getPackageInfo(context.packageName, 0))

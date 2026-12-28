@@ -18,12 +18,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Single source of truth for the live stream. Every play starts a brand new connection to the
- * Icecast live edge, exactly like the web player does.
+ * Single source of truth for the live stream. Every play starts a fresh HLS session at the live
+ * edge, and falls back once to the Icecast stream if HLS cannot connect.
  */
 object Playback {
 
-    const val STREAM_URL = "https://stream.impnlee.com/xfmnaga"
+    const val HLS_URL = "https://stream.impnlee.com/xfmnaga/index.m3u8"
+    const val FALLBACK_URL = "https://stream.impnlee.com/xfmnaga"
 
     private const val IDLE_MESSAGE = "Tap play to listen live."
     private const val PAUSED_MESSAGE = "Paused — tap play to rejoin the live broadcast."
@@ -61,14 +62,21 @@ object Playback {
     /** True once the controller failed to connect, so later taps report the error instead of spinning. */
     private var controllerFailed = false
 
+    /** True once this play attempt has moved from HLS to the Icecast fallback. */
+    private var usingFallback = false
+
+    /** True while the failed HLS attempt's events may still arrive after the switch. */
+    private var fallbackInFlight = false
+
     private val connectWatchdog = Runnable {
         val current = _state.value
         if (current.connecting || current.buffering) {
-            _state.value = State(status = ERROR_MESSAGE, failed = true)
+            if (switchToFallback()) return@Runnable
             controller?.run {
                 stop()
                 clearMediaItems()
             }
+            _state.value = State(status = ERROR_MESSAGE, failed = true)
         }
     }
 
@@ -118,12 +126,14 @@ object Playback {
 
         pendingPlay = false
         hasPlayed = true
+        usingFallback = false
+        fallbackInFlight = false
         _state.value = State(connecting = true, status = CONNECTING_MESSAGE)
 
         // Reset first so this always opens a new connection at the live edge.
         player.stop()
         player.clearMediaItems()
-        player.setMediaItem(mediaItem())
+        player.setMediaItem(mediaItem(HLS_URL, MimeTypes.APPLICATION_M3U8))
         player.prepare()
         player.play()
 
@@ -131,8 +141,38 @@ object Playback {
         mainHandler.postDelayed(connectWatchdog, CONNECT_TIMEOUT_MS)
     }
 
+    /**
+     * Moves from HLS to the Icecast fallback once per play. Returns false when already on the
+     * fallback, so the caller can show the error state.
+     */
+    private fun switchToFallback(): Boolean {
+        val player = controller ?: return false
+        if (usingFallback) return false
+        usingFallback = true
+        fallbackInFlight = true
+
+        val previous = _state.value
+        _state.value = State(
+            connecting = previous.startedAtMillis == null,
+            buffering = previous.startedAtMillis != null,
+            status = if (previous.startedAtMillis == null) CONNECTING_MESSAGE else BUFFERING_MESSAGE,
+            startedAtMillis = previous.startedAtMillis,
+        )
+
+        player.stop()
+        player.clearMediaItems()
+        player.setMediaItem(mediaItem(FALLBACK_URL, MimeTypes.AUDIO_AAC))
+        player.prepare()
+        player.play()
+
+        mainHandler.removeCallbacks(connectWatchdog)
+        mainHandler.postDelayed(connectWatchdog, CONNECT_TIMEOUT_MS)
+        return true
+    }
+
     fun stop() {
         pendingPlay = false
+        fallbackInFlight = false
         val player = controller
         if (player == null) {
             _state.value = State(status = PAUSED_MESSAGE)
@@ -145,10 +185,10 @@ object Playback {
         _state.value = State(status = PAUSED_MESSAGE)
     }
 
-    private fun mediaItem(): MediaItem =
+    private fun mediaItem(url: String, mimeType: String): MediaItem =
         MediaItem.Builder()
-            .setUri(STREAM_URL)
-            .setMimeType(MimeTypes.AUDIO_AAC)
+            .setUri(url)
+            .setMimeType(mimeType)
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle("X FM Naga — Live")
@@ -167,9 +207,16 @@ object Playback {
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            mainHandler.removeCallbacks(connectWatchdog)
-            _state.value = State(status = ERROR_MESSAGE, failed = true)
+            fallbackInFlight = false
+            handleStreamError()
         }
+    }
+
+    /** Switches to the fallback once, or shows the error when already on the fallback. */
+    private fun handleStreamError() {
+        if (switchToFallback()) return
+        mainHandler.removeCallbacks(connectWatchdog)
+        _state.value = State(status = ERROR_MESSAGE, failed = true)
     }
 
     private fun refresh() {
@@ -177,10 +224,12 @@ object Playback {
         val previous = _state.value
 
         if (player.playerError != null) {
-            mainHandler.removeCallbacks(connectWatchdog)
-            _state.value = State(status = ERROR_MESSAGE, failed = true)
+            // The switch already replaced the item; ignore the old error until the new item loads.
+            if (fallbackInFlight) return
+            handleStreamError()
             return
         }
+        fallbackInFlight = false
 
         val state = when {
             player.playWhenReady && player.playbackState == Player.STATE_READY -> {
@@ -200,6 +249,8 @@ object Playback {
             )
 
             else -> {
+                // The watchdog stopped a failed attempt; keep that error instead of showing paused.
+                if (previous.failed && player.mediaItemCount == 0) return
                 mainHandler.removeCallbacks(connectWatchdog)
                 // Keep the session start time: a transient IDLE while the stream recovers must not
                 // reset the elapsed timer to 00:00. Only an explicit stop() or a fresh playLive()

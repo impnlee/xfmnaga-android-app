@@ -9,6 +9,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -87,6 +88,10 @@ class PlaybackService : MediaLibraryService() {
             object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (isPlaying) startTrackUpdates() else stopTrackUpdates()
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    fallBackToIcecastPlayer()
                 }
             },
         )
@@ -275,11 +280,35 @@ class PlaybackService : MediaLibraryService() {
             )
             .build()
 
-    private fun liveItem(): MediaItem =
+    /**
+     * Playback started from Android Auto (the service's own library item) falls back once to the
+     * Icecast stream if HLS fails. In-app playback is handled in Playback.kt instead.
+     */
+    private fun fallBackToIcecastPlayer() {
+        val player = librarySession?.player ?: return
+        val current = player.currentMediaItem ?: return
+        if (current.mediaId != MEDIA_ID_LIVE) return
+        if (current.localConfiguration?.uri?.toString() == Playback.FALLBACK_URL) return
+        val index = player.currentMediaItemIndex
+        if (index == C.INDEX_UNSET) return
+        player.replaceMediaItem(
+            index,
+            liveItem(Playback.FALLBACK_URL, MimeTypes.AUDIO_AAC)
+                .buildUpon()
+                .setMediaMetadata(current.mediaMetadata)
+                .build(),
+        )
+        player.prepare()
+    }
+
+    private fun liveItem(
+        url: String = Playback.HLS_URL,
+        mimeType: String = MimeTypes.APPLICATION_M3U8,
+    ): MediaItem =
         MediaItem.Builder()
             .setMediaId(MEDIA_ID_LIVE)
-            .setUri(Playback.STREAM_URL)
-            .setMimeType(MimeTypes.AUDIO_AAC)
+            .setUri(url)
+            .setMimeType(mimeType)
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle("Live Radio")

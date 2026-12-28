@@ -105,7 +105,7 @@ fun StationScreen() {
         ActivityResultContracts.RequestPermission(),
     ) { }
 
-    // Checks the permanent download link once per launch and offers a newer build.
+    // Checks the latest GitHub Release once per launch and offers a newer build.
     UpdatePrompt()
 
     val onTogglePlayback = {
@@ -413,7 +413,7 @@ private fun EqualizerBadge(playing: Boolean, modifier: Modifier = Modifier) {
 }
 
 /**
- * Looks for a newer build on the site when the app opens. Android always shows its own installer
+ * Looks for a newer GitHub Release when the app opens. Android always shows its own installer
  * confirmation for a sideloaded self-update, so this only decides when to hand the APK over.
  */
 @Composable
