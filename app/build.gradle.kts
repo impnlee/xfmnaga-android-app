@@ -15,8 +15,8 @@ android {
         applicationId = "com.xfmnaga.radio"
         minSdk = 24
         targetSdk = 34
-        versionCode = 9
-        versionName = "1.1.7"
+        versionCode = 10
+        versionName = "1.1.8"
     }
 
     val keystorePropsFile = rootProject.file("keystore.properties")
@@ -76,6 +76,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
 
     implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
     implementation("androidx.media3:media3-session:1.4.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
