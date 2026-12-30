@@ -4,8 +4,8 @@ product: XFMNaga
 infoPath: Support/xtool/Info.plist
 iconPath: XFM Naga/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
 # xtool does not compile Assets.xcassets, so the two images are copied to the
-# app bundle root as PNG files. Image("XFMX") and UIImage(named: "XFMLogo")
-# find them there, the same way the Xcode build finds them in the catalog.
+# app bundle root as PNG files. The file names match the asset names, so
+# Image("XFMX") and UIImage(named: "XFMLogo") work in both builds.
 resources:
-  - Support/xtool/Resources/XFMX.png
-  - Support/xtool/Resources/XFMLogo.png
+  - XFM Naga/Assets.xcassets/XFMX.imageset/XFMX.png
+  - XFM Naga/Assets.xcassets/XFMLogo.imageset/XFMLogo.png

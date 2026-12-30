@@ -19,6 +19,7 @@ ios/*.xcodeproj/project.xcworkspace/xcuserdata/
 ios/DerivedData/
 ios/.build/
 ios/.swiftpm/
+ios/.bsp/
 ios/xtool/
 *.xip
 .gradle-home/
