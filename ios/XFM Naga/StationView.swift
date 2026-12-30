@@ -60,9 +60,6 @@ struct StationView: View {
                         PlayerCard(radio: radio, compact: contentWidth < 380)
                             .padding(.top, 26)
 
-                        FactsRow(compact: geo.size.width < 480)
-                            .padding(.top, 18)
-
                         Spacer(minLength: 28)
                     }
                     .padding(.horizontal, 20)
@@ -237,12 +234,12 @@ struct PlayerCard: View {
         Group {
             if compact {
                 VStack(alignment: .leading, spacing: 16) {
-                    Artwork(playing: radio.status == .playing, size: 88)
+                    Artwork(playing: radio.status == .playing, size: 132)
                     PlayerDetails(radio: radio)
                 }
             } else {
                 HStack(alignment: .center, spacing: 20) {
-                    Artwork(playing: radio.status == .playing, size: 112)
+                    Artwork(playing: radio.status == .playing, size: 160)
                     PlayerDetails(radio: radio)
                 }
             }
@@ -338,7 +335,8 @@ struct PlayerDetails: View {
             Text(radio.isActive ? (radio.nowPlayingTitle ?? radio.statusText) : radio.statusText)
                 .font(.system(size: 13))
                 .foregroundColor(XFM.inkSoft)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(3)
+                .truncationMode(.tail)
                 .padding(.top, 4)
 
             HStack(spacing: 14) {
@@ -430,90 +428,6 @@ struct SystemVolumeSlider: UIViewRepresentable {
     }
 
     func updateUIView(_ view: MPVolumeView, context: Context) {}
-}
-
-// MARK: - Facts
-
-struct FactsRow: View {
-    let compact: Bool
-
-    private let facts: [(String, String)] = [
-        ("Location", "Naga City, Camarines Sur"),
-        ("Format", "Hit Music & OPM"),
-        ("On Air", "24/7 Live")
-    ]
-
-    var body: some View {
-        if compact {
-            VStack(spacing: 10) {
-                ForEach(Array(facts.enumerated()), id: \.offset) { _, fact in
-                    FactItem(label: fact.0, value: fact.1, inline: true)
-                }
-            }
-        } else {
-            HStack(spacing: 10) {
-                ForEach(Array(facts.enumerated()), id: \.offset) { _, fact in
-                    FactItem(label: fact.0, value: fact.1, inline: false)
-                }
-            }
-        }
-    }
-}
-
-struct FactItem: View {
-    let label: String
-    let value: String
-    let inline: Bool
-
-    var body: some View {
-        Group {
-            if inline {
-                HStack {
-                    FactLabel(label)
-                    Spacer(minLength: 12)
-                    FactValue(value)
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    FactLabel(label)
-                    FactValue(value)
-                }
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color.white.opacity(0.10))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(Color.white.opacity(0.28), lineWidth: 1)
-        )
-    }
-}
-
-struct FactLabel: View {
-    let label: String
-
-    var body: some View {
-        Text(label.uppercased())
-            .font(.system(size: 10, weight: .heavy))
-            .tracking(1.8)
-            .foregroundColor(.white.opacity(0.74))
-    }
-}
-
-struct FactValue: View {
-    let value: String
-
-    var body: some View {
-        Text(value)
-            .font(.system(size: 14, weight: .bold))
-            .foregroundColor(.white)
-            .fixedSize(horizontal: false, vertical: true)
-    }
 }
 
 struct StationView_Previews: PreviewProvider {

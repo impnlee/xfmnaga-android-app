@@ -48,6 +48,10 @@ object Playback {
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
+    private val _muted = MutableStateFlow(false)
+    /** True while the player volume is set to zero by the in-app mute button. */
+    val muted: StateFlow<Boolean> = _muted.asStateFlow()
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private var controller: MediaController? = null
     private var appContext: Context? = null
@@ -96,6 +100,7 @@ object Playback {
                     _state.value = State(status = ERROR_MESSAGE, failed = true)
                 } else {
                     controller = connected
+                    connected.volume = if (_muted.value) 0f else 1f
                     connected.addListener(playerListener)
                     // A tap made while the controller was still connecting is replayed here.
                     if (pendingPlay) playLive() else refresh()
@@ -108,6 +113,12 @@ object Playback {
     fun toggle() {
         val current = _state.value
         if (current.playing || current.buffering || current.connecting) stop() else playLive()
+    }
+
+    fun toggleMute() {
+        val next = !_muted.value
+        controller?.volume = if (next) 0f else 1f
+        _muted.value = next
     }
 
     fun playLive() {

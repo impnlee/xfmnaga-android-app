@@ -1,8 +1,14 @@
 package com.xfmnaga.radio.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.database.ContentObserver
+import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
@@ -39,12 +45,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +70,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -79,6 +90,7 @@ import com.xfmnaga.radio.Playback
 import com.xfmnaga.radio.Updater
 import com.xfmnaga.radio.R
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 /** How often the Icecast status endpoint is polled while the stream is active. */
 private const val TRACK_MAX_LINES = 3
@@ -206,12 +218,13 @@ private fun TopBar(playing: Boolean) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(
-            text = "X FM Naga",
-            color = Color.White,
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Black,
-            letterSpacing = (-0.01f).em,
+        Image(
+            painter = painterResource(R.drawable.xfm_x),
+            contentDescription = "X FM Naga",
+            modifier = Modifier
+                .size(52.dp)
+                .clip(RoundedCornerShape(14.dp)),
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
         )
         LiveChip(playing = playing)
     }
@@ -503,7 +516,122 @@ private fun PlayerDetails(
         )
 
         Spacer(Modifier.height(16.dp))
-        PlayButton(state = state, onClick = onToggle)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            PlayButton(state = state, onClick = onToggle)
+            VolumeControls(modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun VolumeControls(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    val maxVolume = remember(audioManager) {
+        audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+    }
+    var volume by remember(audioManager) {
+        mutableFloatStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat())
+    }
+    val muted by Playback.muted.collectAsStateWithLifecycle()
+
+    // Follow changes made with the hardware volume keys while the screen is visible.
+    DisposableEffect(audioManager) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                volume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
+            }
+        }
+        context.contentResolver.registerContentObserver(
+            Settings.System.CONTENT_URI,
+            true,
+            observer,
+        )
+        onDispose { context.contentResolver.unregisterContentObserver(observer) }
+    }
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        val muteLabel = if (muted) "Unmute" else "Mute"
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(XfmInk.copy(alpha = 0.06f))
+                .clickable(role = Role.Button, onClickLabel = muteLabel, onClick = Playback::toggleMute),
+            contentAlignment = Alignment.Center,
+        ) {
+            SpeakerIcon(muted = muted)
+        }
+
+        Slider(
+            value = volume,
+            onValueChange = { next ->
+                volume = next
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next.roundToInt(), 0)
+            },
+            valueRange = 0f..maxVolume.toFloat(),
+            colors = SliderDefaults.colors(
+                thumbColor = XfmRed,
+                activeTrackColor = XfmRed,
+                inactiveTrackColor = XfmInk.copy(alpha = 0.12f),
+            ),
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun SpeakerIcon(muted: Boolean) {
+    Canvas(modifier = Modifier.size(15.dp)) {
+        val w = size.width
+        val h = size.height
+
+        val speaker = Path().apply {
+            moveTo(w * 0.08f, h * 0.38f)
+            lineTo(w * 0.30f, h * 0.38f)
+            lineTo(w * 0.56f, h * 0.14f)
+            lineTo(w * 0.56f, h * 0.86f)
+            lineTo(w * 0.30f, h * 0.62f)
+            lineTo(w * 0.08f, h * 0.62f)
+            close()
+        }
+        drawPath(speaker, XfmInk)
+
+        if (muted) {
+            drawLine(
+                color = XfmInk,
+                start = Offset(w * 0.66f, h * 0.30f),
+                end = Offset(w * 0.96f, h * 0.70f),
+                strokeWidth = 1.4.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+        } else {
+            drawArc(
+                color = XfmInk,
+                startAngle = -50f,
+                sweepAngle = 100f,
+                useCenter = false,
+                topLeft = Offset(w * 0.56f - w * 0.22f, h * 0.5f - w * 0.22f),
+                size = androidx.compose.ui.geometry.Size(w * 0.44f, w * 0.44f),
+                style = Stroke(width = 1.3.dp.toPx(), cap = StrokeCap.Round),
+            )
+            drawArc(
+                color = XfmInk,
+                startAngle = -50f,
+                sweepAngle = 100f,
+                useCenter = false,
+                topLeft = Offset(w * 0.56f - w * 0.42f, h * 0.5f - w * 0.42f),
+                size = androidx.compose.ui.geometry.Size(w * 0.84f, w * 0.84f),
+                style = Stroke(width = 1.3.dp.toPx(), cap = StrokeCap.Round),
+            )
+        }
     }
 }
 
