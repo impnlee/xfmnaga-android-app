@@ -1,0 +1,11 @@
+version: 1
+bundleID: com.xfmnaga.radio
+product: XFMNaga
+infoPath: Support/xtool/Info.plist
+iconPath: XFM Naga/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+# xtool does not compile Assets.xcassets, so the two images are copied to the
+# app bundle root as PNG files. Image("XFMX") and UIImage(named: "XFMLogo")
+# find them there, the same way the Xcode build finds them in the catalog.
+resources:
+  - Support/xtool/Resources/XFMX.png
+  - Support/xtool/Resources/XFMLogo.png
