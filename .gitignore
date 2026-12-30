@@ -20,5 +20,6 @@ ios/DerivedData/
 ios/.build/
 ios/.swiftpm/
 ios/xtool/
+*.xip
 .gradle-home/
 .kotlin/
