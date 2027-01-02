@@ -13,6 +13,8 @@ final class RadioPlayer: ObservableObject {
     static let fallbackURL = URL(string: "https://stream.impnlee.com/xfmnaga")!
     static let statusURL = URL(string: "https://stream.impnlee.com/status-json.xsl")!
     private static let trackRefreshInterval: TimeInterval = 20
+    /// Shared with the server so it can identify this app and its version.
+    private static let userAgent = "xfmnaga-ios/\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0")"
 
     enum Status: Equatable {
         case idle
@@ -110,7 +112,9 @@ final class RadioPlayer: ObservableObject {
     private func start(url: URL, keepElapsed: Bool = false) {
         activateSession()
 
-        let item = AVPlayerItem(url: url)
+        // AVURLAssetHTTPUserAgentKey is public since iOS 16 and also covers the segments.
+        let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPUserAgentKey: Self.userAgent])
+        let item = AVPlayerItem(asset: asset)
         itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
             guard observed.status == .failed else { return }
             Task { @MainActor in
@@ -262,6 +266,7 @@ final class RadioPlayer: ObservableObject {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = 8
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         URLSession.shared.dataTask(with: request) { data, response, _ in
             guard
                 let data,

@@ -41,6 +41,7 @@ object NowPlaying {
             connectTimeout = 8_000
             readTimeout = 8_000
             setRequestProperty("Cache-Control", "no-cache")
+            setRequestProperty("User-Agent", Playback.USER_AGENT)
         }
         try {
             if (connection.responseCode != HttpURLConnection.HTTP_OK) return null

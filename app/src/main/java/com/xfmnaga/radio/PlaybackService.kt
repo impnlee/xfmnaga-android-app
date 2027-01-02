@@ -12,8 +12,10 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
@@ -67,6 +69,12 @@ class PlaybackService : MediaLibraryService() {
                         /* bufferForPlaybackAfterRebufferMs = */ 3_000,
                     )
                     .build(),
+            )
+            // All stream URLs are HTTPS, so the HTTP data source also sends the app User-Agent.
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(
+                    DefaultHttpDataSource.Factory().setUserAgent(Playback.USER_AGENT),
+                ),
             )
             .build()
 

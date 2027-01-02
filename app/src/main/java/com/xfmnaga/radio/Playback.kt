@@ -26,6 +26,9 @@ object Playback {
     const val HLS_URL = "https://stream.impnlee.com/xfmnaga/index.m3u8"
     const val FALLBACK_URL = "https://stream.impnlee.com/xfmnaga"
 
+    /** Sent on stream, fallback and title requests so the server can identify this app. */
+    val USER_AGENT = "xfmnaga-android/${BuildConfig.VERSION_NAME}"
+
     private const val IDLE_MESSAGE = "Tap play to listen live."
     private const val PAUSED_MESSAGE = "Paused — tap play to rejoin the live broadcast."
     private const val CONNECTING_MESSAGE = "Connecting to the live stream…"

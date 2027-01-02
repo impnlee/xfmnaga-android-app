@@ -15,8 +15,8 @@ android {
         applicationId = "com.xfmnaga.radio"
         minSdk = 24
         targetSdk = 34
-        versionCode = 10
-        versionName = "1.1.8"
+        versionCode = 11
+        versionName = "1.1.9"
     }
 
     val keystorePropsFile = rootProject.file("keystore.properties")
@@ -57,6 +57,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
